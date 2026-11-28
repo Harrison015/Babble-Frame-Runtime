@@ -77,12 +77,12 @@ struct FakeModule {
     std::thread thread;
     std::atomic<bool> stop{false};
 
-    FakeModule() {
+    FakeModule(uint32_t address = INADDR_LOOPBACK, uint16_t port = 0) {
         // Bind the module to a free port on 127.0.0.1, and the link listens on 0.0.0.0 with the same port.
-        const int probe = udp_socket(INADDR_LOOPBACK, 0);
+        const int probe = udp_socket(address, port);
         control_port = local_port(probe);
         close(probe);
-        control = udp_socket(INADDR_LOOPBACK, control_port, true);
+        control = udp_socket(address, control_port, true);
         thread = std::thread([this] { run(); });
     }
     ~FakeModule() {
@@ -196,7 +196,7 @@ std::vector<link::Interface> two_paths() {
 json fast_config(uint16_t port) {
     return {{"type", "vrcft_link"}, {"control_port", port},        {"interfaces", {{"dongle0", "dongle"}}},
             {"beacon_s", {0.1, 0.3}}, {"ping_s", 0.05},             {"timeout_s", 0.3},
-            {"name", "Test Frame"}};
+            {"name", "Test Frame"}, {"lock_to_steam_link", false}};
 }
 
 }
@@ -448,4 +448,62 @@ TEST_CASE("link: dongle beacons go only to stations on its own subnet") {
     const auto out = link::on_subnet(dongle, {ip("10.35.78.25"), ip("192.168.0.149"), ip("100.71.126.17"),
                                               ip("10.35.78.1"), ip("10.35.78.255"), ip("10.35.78.30")});
     CHECK(out == std::vector<uint32_t>{ip("10.35.78.25"), ip("10.35.78.30")});
+}
+
+
+TEST_CASE("link: active Steam Link host isolates two modules and reconnects on host change") {
+    FakeModule first;
+    FakeModule second(0x7F000002, first.control_port);
+    ExpressionState state;
+    StatsRegistry stats;
+    const json threads = json::object();
+    const SignalId jaw = state.add_signal("jawOpen");
+    std::pair<SignalId, Signal> v{jaw, Signal{0.5f, 1.0f, 1}};
+    state.update(std::span(&v, 1));
+
+    auto cfg = fast_config(first.control_port);
+    cfg["lock_to_steam_link"] = true;
+    std::atomic<int> host{0};
+    LinkSink sink(cfg, SinkDeps{"pc", threads, state, stats});
+    sink.set_interface_source(two_paths);
+    sink.set_host_source([&]() -> std::optional<std::string> {
+        switch (host.load()) {
+        case 1: return "127.0.0.1";
+        case 2: return "127.0.0.2";
+        default: return std::nullopt;
+        }
+    });
+    REQUIRE(sink.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK_FALSE(sink.status().linked);
+    CHECK(first.beacon_count() == 0);
+    CHECK(second.beacon_count() == 0);
+
+    host = 1;
+    REQUIRE(eventually([&] { return sink.status().address == "127.0.0.1"; }));
+    CHECK(eventually([&] { return first.got_data("/jawOpen"); }));
+    CHECK(second.beacon_count() == 0);
+    CHECK_FALSE(second.got_data("/jawOpen"));
+
+    host = 2;
+    REQUIRE(eventually([&] { return sink.status().address == "127.0.0.2"; }));
+    CHECK(eventually([&] { return second.got_data("/jawOpen"); }));
+    first.clear_data();
+    v.second.t_ns = 2;
+    state.update(std::span(&v, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK_FALSE(first.got_data("/jawOpen"));
+
+    host = 0;
+    REQUIRE(eventually([&] { return !sink.status().linked; }));
+    second.clear_data();
+    v.second.t_ns = 3;
+    state.update(std::span(&v, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK_FALSE(second.got_data("/jawOpen"));
+    CHECK_FALSE(first.got_data("/jawOpen"));
+
+    host = 1;
+    REQUIRE(eventually([&] { return sink.status().address == "127.0.0.1"; }));
+    sink.stop();
 }
