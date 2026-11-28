@@ -4,6 +4,7 @@
 #include "core/threading.h"
 #include "sink/osc_sink.h"
 #include "sink/sink.h"
+#include "sink/steam_link.h"
 
 #include <netinet/in.h>
 
@@ -90,6 +91,7 @@ private:
 
     void run();
     void rescan(uint64_t now);
+    void refresh_host(uint64_t now);
     void beacon(uint64_t now);
     void ping(uint64_t now);
     void receive(Path *path, int fd, uint64_t now);
@@ -114,6 +116,9 @@ private:
     std::vector<std::string> path_order_;
     std::map<std::string, std::string> interface_kinds_;
     std::vector<uint32_t> hosts_;
+    bool lock_to_steam_link_ = true;
+    std::shared_ptr<steam_link::SteamLinkPc> steam_link_;
+    std::optional<uint32_t> streaming_host_;
     uint64_t beacon_searching_ns_ = 2'000'000'000, beacon_connected_ns_ = 5'000'000'000;
     uint64_t ping_ns_ = 1'000'000'000, timeout_ns_ = 3'000'000'000;
     std::string display_name_, sid_;
