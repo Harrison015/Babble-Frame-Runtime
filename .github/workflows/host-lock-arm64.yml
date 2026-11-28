@@ -1,0 +1,109 @@
+name: Steam Frame ARM64 host-lock build
+on:
+  push:
+    branches: [steam-link-host-lock]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: host-lock-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: V1.3-Alpha-105
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+          lfs: true
+      - name: Verify LFS models
+        run: |
+          for f in runtime/resources/models/*.pte; do
+            test -s "$f"
+            if head -c 64 "$f" | grep -q 'git-lfs'; then
+              echo "::error::$f is an unresolved Git LFS pointer"
+              exit 1
+            fi
+          done
+      - name: Verify actual model FP16 conversion header
+        run: |
+          cat > /tmp/babble-fp16-check.cpp <<'CPP'
+          #include "model/half.h"
+          #include <cmath>
+          #include <limits>
+          int main() {
+              const float input[] = {1.0f, -2.0f, 0.0f, -0.0f, 65504.0f, 0x1p-24f, 1.00048828125f, 1.00146484375f, std::numeric_limits<float>::infinity()};
+              const uint16_t expected[] = {0x3c00, 0xc000, 0x0000, 0x8000, 0x7bff, 0x0001, 0x3c00, 0x3c02, 0x7c00};
+              uint16_t bits[9]{};
+              float output[9]{};
+              babble::to_half(input, bits, 9);
+              for (int i = 0; i < 9; ++i) if (bits[i] != expected[i]) return 1;
+              babble::from_half(bits, output, 9);
+              if (output[0] != 1.0f || output[1] != -2.0f || !std::signbit(output[3]) ||
+                  output[4] != 65504.0f || output[5] != 0x1p-24f ||
+                  output[6] != 1.0f || output[7] != 1.001953125f || !std::isinf(output[8])) return 2;
+              return 0;
+          }
+          CPP
+          c++ --version
+          c++ -std=c++20 -O2 -Iruntime/src /tmp/babble-fp16-check.cpp -o /tmp/babble-fp16-check
+          /tmp/babble-fp16-check
+      - name: Build using upstream Babble ARM64 action
+        uses: ./.github/actions/build-runtime
+        with:
+          profile: release
+          version: ${{ env.TAG }}
+      - name: Verify ARM64 executables and libraries
+        run: |
+          for elf in babble-runtime babble-setup driver_babble.so libopenvr_api.so; do
+            readelf -h "build/babble/bin/linuxarm64/$elf" | grep -E 'Machine:.*AArch64'
+          done
+      - name: Run tests
+        run: build/runtime/babble_tests
+      - name: Package installer and checksum
+        run: |
+          mkdir -p dist
+          cp tools/install.sh tools/uninstall.sh build/
+          name="babble-frame-runtime.linuxarm64.$TAG.tar.xz"
+          tar -C build -cJf "dist/$name" babble install.sh uninstall.sh
+          (cd dist && sha256sum "$name" > "$name.sha256" && sha256sum -c "$name.sha256")
+          tar -tJf "dist/$name" > "$RUNNER_TEMP/babble-package-list"
+          for entry in install.sh uninstall.sh babble/driver.vrdrivermanifest babble/bin/linuxarm64/babble-runtime babble/bin/linuxarm64/babble-setup babble/bin/linuxarm64/driver_babble.so babble/bin/linuxarm64/libopenvr_api.so; do
+            grep -Fx "$entry" "$RUNNER_TEMP/babble-package-list"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: babble-host-lock-arm64
+          path: dist/
+          if-no-files-found: error
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/steam-link-host-lock'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: babble-host-lock-arm64
+          path: dist
+      - name: Publish experimental prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: V1.3-Alpha-105
+        run: |
+          (cd dist && sha256sum -c "babble-frame-runtime.linuxarm64.$TAG.tar.xz.sha256")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; increment TAG before publishing a new build."
+            exit 1
+          fi
+          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 5" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."

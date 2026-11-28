@@ -19,7 +19,7 @@ set -euo pipefail
 
 # The last line calls main(), so that an incomplete download does not run part of the script.
 main() {
-  local repo="${BABBLE_REPO:-Project-Babble/Babble-Frame-Runtime}"
+  local repo="${BABBLE_REPO:-Harrison015/Babble-Frame-Runtime}"
   local api="${BABBLE_API_URL:-https://api.github.com/repos/${repo}/releases?per_page=30}"
   local want="" prerelease=0
   local install_args=()

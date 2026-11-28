@@ -19,6 +19,12 @@ bool valid_pc_address(const std::string &text) {
 namespace steam_link {
 
 std::optional<std::string> streaming_pc(std::string_view text) {
+    // Never reuse addresses from an older vrlink process while a new session
+    // is starting. Its address list may not have been written yet.
+    const size_t startup = text.rfind("startup with PID=");
+    if (startup != std::string_view::npos)
+        text.remove_prefix(startup);
+
     // Each vrlink session logs the PC addresses once, and a '*' marks the address that it uses.
     auto ipv4 = [](std::string_view s) -> std::optional<std::string> {
         const size_t a = s.find_first_of("0123456789");
@@ -53,9 +59,11 @@ std::optional<std::string> streaming_pc(std::string_view text) {
             pos = text.find('\n', pos);
         }
     }
-    // If no entry has a mark, use the peer of the latest SetPeer line.
+    // If no entry has a mark, use the peer of the latest SetPeer line,
+    // but never a peer preceding the latest address list (a new connection
+    // may be negotiating with a different PC).
     const size_t peer = text.rfind("SetPeer ");
-    if (peer != std::string_view::npos) {
+    if (peer != std::string_view::npos && (list == std::string_view::npos || peer > list)) {
         const std::string_view line = line_at(peer);
         const size_t arrow = line.find("-> ");
         if (arrow != std::string_view::npos)

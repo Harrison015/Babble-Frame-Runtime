@@ -238,11 +238,12 @@
     },
     "pc": {
       "type": "vrcft_link",
+      "lock_to_steam_link": true,
       "enabled": true,
       "output": "vrcft",
       "module": {
         "label": "VRCFaceTracking",
-        "hint": "The Babble module in VRCFaceTracking on your PC, found on the network by itself.",
+        "hint": "The Babble module on the active Steam Link PC. Waits for Steam Link instead of discovering other PCs.",
         "order": 0,
         "uses_pc_address": true
       },
@@ -343,7 +344,7 @@
   },
   "update": {
     "enabled": true,
-    "repo": "Project-Babble/Babble-Frame-Runtime",
+    "repo": "Harrison015/Babble-Frame-Runtime",
     "api_url": "https://api.github.com/repos/{repo}/releases?per_page=30",
     "prereleases": "auto",
     "check_hours": 6
