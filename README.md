@@ -26,13 +26,27 @@ so a problem in the runtime never affects SteamVR.
 Work in progress. The mouth and eye models are prototypes; the runtime keeps models swappable so better ones can be
 dropped in.
 
-## Install
+## Install Steam Link Host Lock (experimental fork)
 
-On the Steam Frame, switch to Desktop Mode, open Konsole and paste:
+**On both Steam Frames:** open Desktop Mode, launch Konsole, and paste:
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/Harrison015/Babble-Frame-Runtime/steam-link-host-lock/tools/get.sh | bash -s -- --version V1.3-Alpha-105
 ```
+
+[Check that the V1.3-Alpha-105 prerelease and both assets are published](https://github.com/Harrison015/Babble-Frame-Runtime/releases/tag/V1.3-Alpha-105) before running this command. If not yet published, keep your existing installation. ARM64 compilation and automated tests passed; physical headset testing is still required.
+
+No separate uninstall is necessary for an existing one-off install. The installer preserves settings and calibration. Keep the standard Baballonia VRCFaceTracking module installed on both PCs. Connect each headset to its own Steam Link PC and verify the Babble connection in its dashboard.
+
+### Restore official Babble
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/Project-Babble/Babble-Frame-Runtime/main/tools/get.sh | bash
 ```
+
+### Uninstall
+
+Run `~/.local/share/babble-frame-runtime/uninstall.sh` if you want to remove the runtime rather than replace it.
 
 It downloads the newest release, checks it against the release's SHA-256 checksum, installs it in your home folder and restarts SteamVR. Its settings are in SteamVR Settings, under Expression Tracking. The Babble tab in the SteamVR dashboard is on after you install, and updates appear there next to the version. To hide the tab, turn off Show App Window.
 To uninstall, run `~/.local/share/babble-frame-runtime/uninstall.sh`.
@@ -43,7 +57,7 @@ This fork restricts VRCFaceTracking discovery and data to the IPv4 address ident
 
 On a PC with both a dedicated Steam Frame adapter and a LAN connection, the VRCFaceTracking module must answer from the same IPv4 address selected by Steam Link. If it answers from a different interface, the strict lock will deliberately reject it; physical testing of this arrangement is needed. Do not turn off the lock as a workaround on a shared network unless you accept the original cross-PC discovery behavior. The lock applies to the VRCFaceTracking output, not separately configured VRChat Native or Babble OSC outputs.
 
-The experimental fork installer is `tools/get.sh` on `steam-link-host-lock`; install an explicitly verified fork release tag. The original upstream install command below is for rollback, not for installing the host-lock fork.
+The experimental fork installer and rollback commands are above.
 
 ## VRCFT Module
 
