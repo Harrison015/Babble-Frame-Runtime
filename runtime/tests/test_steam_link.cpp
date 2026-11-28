@@ -37,6 +37,28 @@ TEST_CASE("the streaming PC comes from the latest Steam Link session") {
     CHECK_FALSE(steam_link::streaming_pc(""));
 }
 
+TEST_CASE("Steam Link does not reuse an older session or address list while connecting") {
+    const std::string old_session =
+        "x [Info] - vrlink 2.17 startup with PID=123, config=/x\n"
+        "x [Info] - UDPServerAddresses:\n"
+        "x [Info] - \t192.168.1.10 *\n"
+        "x [Info] - SVLDataLinkTransferUDP::SetPeer 192.168.1.5 -> 192.168.1.10 (Connect: 0)\n";
+    const std::string new_session =
+        "x [Info] - vrlink 2.17 startup with PID=456, config=/x\n";
+    const std::string unmarked =
+        "x [Info] - UDPServerAddresses:\n"
+        "x [Info] - \t192.168.1.20  \n";
+    const std::string new_peer =
+        "x [Info] - SVLDataLinkTransferUDP::SetPeer 192.168.1.5 -> 192.168.1.20 (Connect: 0)\n";
+    CHECK_FALSE(steam_link::streaming_pc(old_session + new_session));
+    CHECK_FALSE(steam_link::streaming_pc(old_session + new_session + unmarked));
+    CHECK_FALSE(steam_link::streaming_pc(old_session + unmarked));
+    CHECK(steam_link::streaming_pc(old_session + new_session + unmarked + new_peer) == "192.168.1.20");
+    CHECK(steam_link::streaming_pc(old_session + new_session +
+          "x [Info] - UDPServerAddresses:\n"
+          "x [Info] - \t192.168.1.20 *\n") == "192.168.1.20");
+}
+
 TEST_CASE("the latest Steam Link session's process id is found") {
     CHECK(steam_link::session_pid("x [Info] - vrlink 2.17.10 startup with PID=1711175, config=/x\n"
                                      "y [Info] - vrlink 2.17.10 startup with PID=3121094, config=/x\n") == 3121094);

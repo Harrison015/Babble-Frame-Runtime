@@ -17,7 +17,7 @@ jobs:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
-      TAG: V1.3-Alpha-101
+      TAG: V1.3-Alpha-102
     steps:
       - name: Install native build dependencies
         run: |
@@ -59,7 +59,9 @@ jobs:
         run: |
           cmake -S . -B build -DBABBLE_PROFILE=release -DBABBLE_VERSION="$TAG" -DCMAKE_BUILD_TYPE=Release -DBABBLE_TESTS=ON
           cmake --build build -j2
-          file build/babble/bin/linuxarm64/babble-runtime
+          for elf in babble-runtime babble-setup driver_babble.so libopenvr_api.so; do
+            readelf -h "build/babble/bin/linuxarm64/$elf" | grep -E 'Machine:.*AArch64'
+          done
       - name: Run tests
         run: ctest --test-dir build/runtime --output-on-failure
       - name: Package installer and checksum
@@ -68,7 +70,11 @@ jobs:
           cp tools/install.sh tools/uninstall.sh build/
           name="babble-frame-runtime.linuxarm64.$TAG.tar.xz"
           tar -C build -cJf "dist/$name" babble install.sh uninstall.sh
-          (cd dist && sha256sum "$name" > "$name.sha256")
+          (cd dist && sha256sum "$name" > "$name.sha256" && sha256sum -c "$name.sha256")
+          tar -tJf "dist/$name" > "$RUNNER_TEMP/babble-package-list"
+          for entry in install.sh uninstall.sh babble/driver.vrdrivermanifest babble/bin/linuxarm64/babble-runtime babble/bin/linuxarm64/babble-setup babble/bin/linuxarm64/driver_babble.so babble/bin/linuxarm64/libopenvr_api.so; do
+            grep -Fx "$entry" "$RUNNER_TEMP/babble-package-list"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: babble-host-lock-arm64
@@ -89,10 +95,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: V1.3-Alpha-101
+          TAG: V1.3-Alpha-102
         run: |
+          (cd dist && sha256sum -c "babble-frame-runtime.linuxarm64.$TAG.tar.xz.sha256")
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists; increment TAG before publishing a new build."
             exit 1
           fi
-          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 1" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."
+          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 2" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."

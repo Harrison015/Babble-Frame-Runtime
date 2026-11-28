@@ -243,7 +243,7 @@
       "output": "vrcft",
       "module": {
         "label": "VRCFaceTracking",
-        "hint": "The Babble module in VRCFaceTracking on your PC, found on the network by itself.",
+        "hint": "The Babble module on the active Steam Link PC. Waits for Steam Link instead of discovering other PCs.",
         "order": 0,
         "uses_pc_address": true
       },
