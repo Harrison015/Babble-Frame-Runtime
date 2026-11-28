@@ -28,6 +28,15 @@ jobs:
         with:
           submodules: true
           lfs: true
+      - name: Trust checked-out workspace in build container
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/executorch"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/doctest"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/nlohmann_json"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/stb"
+          git rev-parse --show-toplevel
+          git -C third_party/executorch rev-parse --show-toplevel
       - name: Get model files and prepare Python
         run: |
           git lfs pull
