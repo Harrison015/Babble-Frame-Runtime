@@ -22,7 +22,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           apt-get update
-          apt-get install -y ca-certificates git git-lfs curl build-essential python3 python3-pip python3-venv pkg-config libvulkan-dev xz-utils unzip
+          apt-get install -y ca-certificates git git-lfs curl build-essential python3 python3-pip python3-venv pkg-config libvulkan-dev xz-utils unzip file
           python3 -m pip install 'cmake>=3.24,<4' ninja
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,12 @@ jobs:
             if head -c 40 "runtime/resources/models/$model" | grep -q 'git-lfs.github.com'; then exit 1; fi
           done
       - name: Build ExecuTorch
-        run: ET_PYTHON="$RUNNER_TEMP/et-python/bin/python" bash tools/build_executorch.sh
+        run: |
+          # Limit upstream helper parallelism on the small hosted ARM runner.
+          mkdir -p "$RUNNER_TEMP/build-bin"
+          printf '#!/bin/sh\necho 2\n' > "$RUNNER_TEMP/build-bin/nproc"
+          chmod +x "$RUNNER_TEMP/build-bin/nproc"
+          PATH="$RUNNER_TEMP/build-bin:$PATH" ET_PYTHON="$RUNNER_TEMP/et-python/bin/python" bash tools/build_executorch.sh
       - name: Build ARM64 release and tests
         run: |
           cmake -S . -B build -DBABBLE_PROFILE=release -DBABBLE_VERSION="$TAG" -DCMAKE_BUILD_TYPE=Release -DBABBLE_TESTS=ON
