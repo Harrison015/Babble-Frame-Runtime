@@ -164,6 +164,8 @@ LinkSink::LinkSink(const nlohmann::json &cfg, SinkDeps deps)
       stats_(deps.stats), destination_(std::make_shared<OscDestination>()),
       control_port_(uint16_t(cfg.value("control_port", 6767))), sid_(random_id()),
       interfaces_fn_(link::system_interfaces) {
+    lock_to_steam_link_ = cfg.value("lock_to_steam_link", true);
+    steam_link_ = steam_link::shared(cfg.value("steam_link_log", ""));
     // The data is the values of the osc sink in bundles, sent from the socket of the active path.
     nlohmann::json data_cfg = cfg;
     data_cfg["bundle"] = true;
@@ -242,6 +244,9 @@ void LinkSink::stop() {
         thread_.join();
     if (data_)
         data_->stop();
+    streaming_host_.reset();
+    module_mid_.clear();
+    module_name_.clear();
     paths_.clear();   // Each socket closes when its last owner releases it.
     active_ = nullptr;
     destination_->clear();
@@ -396,10 +401,59 @@ void LinkSink::rescan(uint64_t now) {
     choose(now);
 }
 
+void LinkSink::refresh_host(uint64_t now) {
+    if (!lock_to_steam_link_)
+        return;
+    std::optional<uint32_t> host;
+    if (auto ip = steam_link_->live()) {
+        in_addr address{};
+        if (inet_pton(AF_INET, ip->c_str(), &address) == 1)
+            host = ntohl(address.s_addr);
+    }
+    if (host == streaming_host_)
+        return;
+    if (active_) {
+        auto bye = base("bye");
+        send(active_->sock->fd, active_->peer, bye);
+    }
+    destination_->clear();
+    for (auto &p : paths_) {
+        p->has_peer = false;
+        p->pings.clear();
+        p->good_pongs = 0;
+    }
+    choose(now);
+    module_mid_.clear();
+    module_name_.clear();
+    rx_last_.reset();
+    data_state_ = Data::Unknown;
+    streaming_host_ = host;
+    next_beacon_ns_ = now;
+    if (host)
+        LOG.info("%s: restricting VRCFT to Steam Link host %s", name_.c_str(), ip_string(endpoint(*host, control_port_)).c_str());
+    else
+        LOG.info("%s: waiting for active Steam Link host (no LAN fallback)", name_.c_str());
+}
+
 void LinkSink::beacon(uint64_t now) {
     link::Message m = base("beacon");
     m.name = display_name_;
     m.version = BABBLE_VERSION_DISPLAY;
+    if (lock_to_steam_link_) {
+        if (streaming_host_) {
+            for (auto &p : paths_)
+                if ((*streaming_host_ & p->iface.netmask) == (p->iface.address & p->iface.netmask))
+                    send_on(*p, endpoint(*streaming_host_, control_port_), m);
+            // Routed hosts may not be on a directly attached subnet.
+            if (std::none_of(paths_.begin(), paths_.end(), [&](const auto &p) {
+                    return (*streaming_host_ & p->iface.netmask) == (p->iface.address & p->iface.netmask);
+                }))
+                for (auto &p : paths_)
+                    send_on(*p, endpoint(*streaming_host_, control_port_), m);
+        }
+        next_beacon_ns_ = now + (active_ ? beacon_connected_ns_ : beacon_searching_ns_);
+        return;
+    }
     for (auto &p : paths_) {
         send_on(*p, endpoint(p->iface.broadcast, control_port_), m);
         if (p->kind == "dongle")
@@ -469,6 +523,13 @@ void LinkSink::check_data(uint64_t now) {
 }
 
 void LinkSink::handle(Path *path, const link::Message &m, const sockaddr_in &from, uint64_t now) {
+    if (lock_to_steam_link_ &&
+        (!streaming_host_ || ntohl(from.sin_addr.s_addr) != *streaming_host_))
+        return;
+    if (path && (m.type == "pong" || m.type == "bye") &&
+        (!path->has_peer || from.sin_addr.s_addr != path->peer.sin_addr.s_addr ||
+         from.sin_port != path->peer.sin_port))
+        return;
     if (!path) {   // On the listening socket, only the queries of the module are important.
         if (m.type == "query" && now - last_query_beacon_ns_ > 500'000'000) {
             last_query_beacon_ns_ = now;
@@ -624,6 +685,7 @@ void LinkSink::run() {
     std::vector<Path *> owners;
     while (!stop_) {
         uint64_t now = mono_ns();
+        refresh_host(now);
         if (now >= next_scan_ns_) {
             rescan(now);
             next_scan_ns_ = now + scan_ns;
@@ -649,6 +711,7 @@ void LinkSink::run() {
         if (poll(fds.data(), nfds_t(fds.size()), wait_ms) <= 0)
             continue;
         now = mono_ns();
+        refresh_host(now);
         for (size_t i = 0; i < fds.size(); i++)
             if (fds[i].revents & POLLIN)
                 receive(owners[i], fds[i].fd, now);
