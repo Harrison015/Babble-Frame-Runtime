@@ -405,7 +405,7 @@ void LinkSink::refresh_host(uint64_t now) {
     if (!lock_to_steam_link_)
         return;
     std::optional<uint32_t> host;
-    if (auto ip = steam_link_->live()) {
+    if (auto ip = host_source_ ? host_source_() : steam_link_->live()) {
         in_addr address{};
         if (inet_pton(AF_INET, ip->c_str(), &address) == 1)
             host = ntohl(address.s_addr);
