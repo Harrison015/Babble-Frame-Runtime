@@ -17,13 +17,18 @@ jobs:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
-      TAG: V1.3-Alpha-102
+      CC: gcc-12
+      CXX: g++-12
+      TAG: V1.3-Alpha-103
     steps:
       - name: Install native build dependencies
         run: |
           apt-get update
-          apt-get install -y ca-certificates git git-lfs curl build-essential python3 python3-pip python3-venv pkg-config libvulkan-dev xz-utils unzip file
+          apt-get install -y ca-certificates git git-lfs curl build-essential gcc-12 g++-12 python3 python3-pip python3-venv pkg-config libvulkan-dev xz-utils unzip file
           python3 -m pip install 'cmake>=3.24,<4' ninja
+          "$CXX" --version
+          printf '%s\n' 'int main() { volatile _Float16 h = 1.0f; return h == 1.0f ? 0 : 1; }' | "$CXX" -std=c++20 -x c++ - -o /tmp/babble-fp16-check
+          /tmp/babble-fp16-check
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -95,11 +100,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: V1.3-Alpha-102
+          TAG: V1.3-Alpha-103
         run: |
           (cd dist && sha256sum -c "babble-frame-runtime.linuxarm64.$TAG.tar.xz.sha256")
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists; increment TAG before publishing a new build."
             exit 1
           fi
-          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 2" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."
+          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 3" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."
