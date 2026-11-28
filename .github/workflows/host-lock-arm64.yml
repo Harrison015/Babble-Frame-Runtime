@@ -7,39 +7,32 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: host-lock-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
-    container: ubuntu:22.04
     defaults:
       run:
         shell: bash
     env:
-      DEBIAN_FRONTEND: noninteractive
-      CC: gcc-12
-      CXX: g++-12
-      TAG: V1.3-Alpha-104
+      TAG: V1.3-Alpha-105
     steps:
-      - name: Install native build dependencies
-        run: |
-          apt-get update
-          apt-get install -y ca-certificates git git-lfs curl build-essential gcc-12 g++-12 python3 python3-pip python3-venv pkg-config libvulkan-dev xz-utils unzip file
-          python3 -m pip install 'cmake>=3.24,<4' ninja
-          "$CXX" --version
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
           lfs: true
-      - name: Trust checked-out workspace in build container
+      - name: Verify LFS models
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/executorch"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/doctest"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/nlohmann_json"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/stb"
-          git rev-parse --show-toplevel
-          git -C third_party/executorch rev-parse --show-toplevel
+          for f in runtime/resources/models/*.pte; do
+            test -s "$f"
+            if head -c 64 "$f" | grep -q 'git-lfs'; then
+              echo "::error::$f is an unresolved Git LFS pointer"
+              exit 1
+            fi
+          done
       - name: Verify actual model FP16 conversion header
         run: |
           cat > /tmp/babble-fp16-check.cpp <<'CPP'
@@ -60,35 +53,21 @@ jobs:
               return 0;
           }
           CPP
-          "$CXX" -std=c++20 -O2 -Iruntime/src /tmp/babble-fp16-check.cpp -o /tmp/babble-fp16-check
+          c++ --version
+          c++ -std=c++20 -O2 -Iruntime/src /tmp/babble-fp16-check.cpp -o /tmp/babble-fp16-check
           /tmp/babble-fp16-check
-      - name: Get model files and prepare Python
+      - name: Build using upstream Babble ARM64 action
+        uses: ./.github/actions/build-runtime
+        with:
+          profile: release
+          version: ${{ env.TAG }}
+      - name: Verify ARM64 executables and libraries
         run: |
-          git lfs pull
-          python3 -m venv "$RUNNER_TEMP/et-python"
-          "$RUNNER_TEMP/et-python/bin/pip" install --upgrade pip setuptools wheel
-          "$RUNNER_TEMP/et-python/bin/pip" install torch --index-url https://download.pytorch.org/whl/cpu
-          "$RUNNER_TEMP/et-python/bin/pip" install numpy pyyaml packaging typing_extensions
-          for model in eye_kit_stage1_fp16.pte eye_kit_stage2_fp16.pte face_mono_224_fp16.pte; do
-            test -s "runtime/resources/models/$model"
-            if head -c 40 "runtime/resources/models/$model" | grep -q 'git-lfs.github.com'; then exit 1; fi
-          done
-      - name: Build ExecuTorch
-        run: |
-          # Limit upstream helper parallelism on the small hosted ARM runner.
-          mkdir -p "$RUNNER_TEMP/build-bin"
-          printf '#!/bin/sh\necho 2\n' > "$RUNNER_TEMP/build-bin/nproc"
-          chmod +x "$RUNNER_TEMP/build-bin/nproc"
-          PATH="$RUNNER_TEMP/build-bin:$PATH" ET_PYTHON="$RUNNER_TEMP/et-python/bin/python" bash tools/build_executorch.sh
-      - name: Build ARM64 release and tests
-        run: |
-          cmake -S . -B build -DBABBLE_PROFILE=release -DBABBLE_VERSION="$TAG" -DCMAKE_BUILD_TYPE=Release -DBABBLE_TESTS=ON
-          cmake --build build -j2
           for elf in babble-runtime babble-setup driver_babble.so libopenvr_api.so; do
             readelf -h "build/babble/bin/linuxarm64/$elf" | grep -E 'Machine:.*AArch64'
           done
       - name: Run tests
-        run: ctest --test-dir build/runtime --output-on-failure
+        run: build/runtime/babble_tests
       - name: Package installer and checksum
         run: |
           mkdir -p dist
@@ -120,11 +99,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: V1.3-Alpha-104
+          TAG: V1.3-Alpha-105
         run: |
           (cd dist && sha256sum -c "babble-frame-runtime.linuxarm64.$TAG.tar.xz.sha256")
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists; increment TAG before publishing a new build."
             exit 1
           fi
-          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 4" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."
+          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 5" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."
