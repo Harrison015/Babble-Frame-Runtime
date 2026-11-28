@@ -1,0 +1,84 @@
+name: Steam Frame ARM64 host-lock build
+on:
+  push:
+    branches: [steam-link-host-lock]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      TAG: V1.3-Alpha-101
+    steps:
+      - name: Install native build dependencies
+        run: |
+          apt-get update
+          apt-get install -y ca-certificates git git-lfs curl build-essential python3 python3-pip python3-venv pkg-config libvulkan-dev xz-utils unzip
+          python3 -m pip install 'cmake>=3.24,<4' ninja
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          lfs: true
+      - name: Get model files and prepare Python
+        run: |
+          git lfs pull
+          python3 -m venv "$RUNNER_TEMP/et-python"
+          "$RUNNER_TEMP/et-python/bin/pip" install --upgrade pip setuptools wheel
+          "$RUNNER_TEMP/et-python/bin/pip" install torch --index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/et-python/bin/pip" install numpy pyyaml packaging typing_extensions
+          for model in eye_kit_stage1_fp16.pte eye_kit_stage2_fp16.pte face_mono_224_fp16.pte; do
+            test -s "runtime/resources/models/$model"
+            if head -c 40 "runtime/resources/models/$model" | grep -q 'git-lfs.github.com'; then exit 1; fi
+          done
+      - name: Build ExecuTorch
+        run: ET_PYTHON="$RUNNER_TEMP/et-python/bin/python" bash tools/build_executorch.sh
+      - name: Build ARM64 release and tests
+        run: |
+          cmake -S . -B build -DBABBLE_PROFILE=release -DBABBLE_VERSION="$TAG" -DCMAKE_BUILD_TYPE=Release -DBABBLE_TESTS=ON
+          cmake --build build -j2
+          file build/babble/bin/linuxarm64/babble-runtime
+      - name: Run tests
+        run: ctest --test-dir build/runtime --output-on-failure
+      - name: Package installer and checksum
+        run: |
+          mkdir -p dist
+          cp tools/install.sh tools/uninstall.sh build/
+          name="babble-frame-runtime.linuxarm64.$TAG.tar.xz"
+          tar -C build -cJf "dist/$name" babble install.sh uninstall.sh
+          (cd dist && sha256sum "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: babble-host-lock-arm64
+          path: dist/
+          if-no-files-found: error
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/steam-link-host-lock'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: babble-host-lock-arm64
+          path: dist
+      - name: Publish experimental prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: V1.3-Alpha-101
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; increment TAG before publishing a new build."
+            exit 1
+          fi
+          gh release create "$TAG" dist/* --target "${{ github.sha }}" --prerelease --title "Steam Link Host Lock – experimental 1" --notes "ARM64 source build and automated tests. Physical Steam Frame and dual-headset validation still required. Use the fork installer, not the upstream installer."
